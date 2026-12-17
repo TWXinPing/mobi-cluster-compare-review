@@ -180,6 +180,53 @@
     max-width: 100% !important;
     flex: 1 1 auto !important;
   }
+  .acluster {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: stretch;
+  }
+  .acell {
+    background: var(--card);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    padding: 6px 12px;
+    min-width: 0;
+  }
+  .acell.ahead {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-radius: 10px 10px 0 0;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .acell.ahead .trail { color: var(--muted); font-weight: 500; }
+  .acell.alast {
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 0 10px 10px;
+    padding-bottom: 12px;
+  }
+  .acell.amissing {
+    background: transparent;
+    border-color: transparent;
+  }
+  .acell.ahead.amissing {
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+  }
+  .aempty {
+    color: var(--faint);
+    font-size: 12px;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    text-align: center;
+  }
 </style>
 </head>
 <body>
@@ -246,13 +293,66 @@ function figHtml(src, alt, w, h) {
     "</div>"
   );
 }
-function clusterBlock(c, wide, figLabels) {
+function clusterLabel(c) {
   const bits = [];
   if (c.mean_x != null) bits.push("x=" + Number(c.mean_x).toFixed(1));
   if (c.mean_y != null) bits.push("y=" + Number(c.mean_y).toFixed(1));
   if (c.mean_z != null) bits.push("z=" + Number(c.mean_z).toFixed(1));
   if (c.region) bits.push(c.region);
-  const yLabel = bits.length ? bits.join(" · ") : "no xyz";
+  return bits.length ? bits.join(" · ") : "no xyz";
+}
+const SECTION_ORDER = [
+  "anat",
+  "intercept",
+  "slope_pn",
+  "slope_both",
+  "mi",
+  "int3",
+  "slope3",
+  "ov",
+  "ov2",
+];
+const SECTION_NAMES = {
+  anat: "topo / dipoles",
+  intercept: "intercept pos|neg",
+  slope_pn: "slope pos|neg",
+  slope_both: "slope both",
+  mi: "MI intercept|slope",
+  int3: "intercept 3×3",
+  slope3: "slope 3×3",
+  ov: "TFCE overview",
+  ov2: "TFCE panel 2",
+};
+function clusterSections(c, wide, figLabels) {
+  const out = {};
+  const parts = clusterBlockParts(c, wide, figLabels);
+  parts.forEach(function (p) {
+    out[p.key] = p.html;
+  });
+  return out;
+}
+function clusterBlock(c, wide, figLabels) {
+  const yLabel = clusterLabel(c);
+  const body =
+    '<div class="stack">' +
+    clusterBlockParts(c, wide, figLabels)
+      .map(function (p) {
+        return p.html;
+      })
+      .join("") +
+    "</div>";
+  return (
+    '<div class="card"><div class="card-h"><span>Cluster ' +
+    c.n +
+    '</span><span class="trail">' +
+    esc(yLabel) +
+    "</span></div><div class=\"card-b\">" +
+    body +
+    "</div></div>"
+  );
+}
+function clusterBlockParts(c, wide, figLabels) {
+  const parts = [];
   const figW = wide ? 720 : 480;
   const figH = wide ? 560 : 380;
   const anatW = wide ? 200 : 140;
@@ -262,15 +362,21 @@ function clusterBlock(c, wide, figLabels) {
     labels[0] ||
     "TFCE overview (MI vividness; intercept | slope by condition)";
   const ov2Label = labels[1] || "TFCE panel 2";
-  let anat = "";
   if (c.topo || c.dip) {
-    anat =
-      '<div class="anat-row">' +
-      figHtml(c.topo, "cluster " + c.n + " topo", anatW, anatH) +
-      figHtml(c.dip, "cluster " + c.n + " dipoles", anatW, anatH) +
-      "</div>";
+    parts.push({
+      key: "anat",
+      html:
+        '<div class="anat-row">' +
+        figHtml(c.topo, "cluster " + c.n + " topo", anatW, anatH) +
+        figHtml(c.dip, "cluster " + c.n + " dipoles", anatW, anatH) +
+        "</div>",
+    });
   }
-  let body = '<div class="stack">' + anat;
+  let body = "";
+  function flush(key) {
+    if (body) parts.push({ key: key, html: body });
+    body = "";
+  }
   if (c.intercept_pos || c.intercept_neg) {
     body +=
       '<div class="pair-row">' +
@@ -280,6 +386,7 @@ function clusterBlock(c, wide, figLabels) {
       '<div><div class="label">Intercept neg</div>' +
       figHtml(c.intercept_neg, "cluster " + c.n + " intercept neg", figW, figH) +
       "</div></div>";
+    flush("intercept");
   }
   if (c.slope_pos || c.slope_neg) {
     body +=
@@ -290,12 +397,14 @@ function clusterBlock(c, wide, figLabels) {
       '<div><div class="label">Slope neg</div>' +
       figHtml(c.slope_neg, "cluster " + c.n + " slope neg", figW, figH) +
       "</div></div>";
+    flush("slope_pn");
   }
   if (c.slope_both) {
     body +=
       '<div><div class="label">Slope both (two-tailed joint FWER)</div>' +
       figHtml(c.slope_both, "cluster " + c.n + " slope both", figW, figH) +
       "</div>";
+    flush("slope_both");
   }
   if (c.mi_pos || c.mi_neg) {
     body +=
@@ -306,18 +415,21 @@ function clusterBlock(c, wide, figLabels) {
       '<div><div class="label">MI intercept|slope neg</div>' +
       figHtml(c.mi_neg, "cluster " + c.n + " MI neg", figW, figH) +
       "</div></div>";
+    flush("mi");
   }
   if (c.intercept) {
     body +=
       '<div><div class="label">Intercept 3×3 (vs 0 on diagonal; pairwise off-diagonal)</div>' +
       figHtml(c.intercept, "cluster " + c.n + " intercept", figW, figH) +
       "</div>";
+    flush("int3");
   }
   if (c.slope) {
     body +=
       '<div><div class="label">Slope 3×3 (condition × continuous predictor)</div>' +
       figHtml(c.slope, "cluster " + c.n + " slope", figW, figH) +
       "</div>";
+    flush("slope3");
   }
   if (c.overview && !c.intercept && !c.slope) {
     const ovW = wide ? 720 : 480;
@@ -328,6 +440,7 @@ function clusterBlock(c, wide, figLabels) {
       "</div>" +
       figHtml(c.overview, "cluster " + c.n + " TFCE overview", ovW, ovH) +
       "</div>";
+    flush("ov");
   }
   if (c.overview2 && !c.intercept && !c.slope) {
     const ovW = wide ? 720 : 480;
@@ -338,16 +451,80 @@ function clusterBlock(c, wide, figLabels) {
       "</div>" +
       figHtml(c.overview2, "cluster " + c.n + " TFCE panel 2", ovW, ovH) +
       "</div>";
+    flush("ov2");
   }
-  body += "</div>";
+  return parts;
+}
+function alignedDualHtml(lp, lr, rp, rr) {
+  const lres = getPipe(lp) && getPipe(lp).results[lr];
+  const rres = getPipe(rp) && getPipe(rp).results[rr];
+  const lcl = (lres && lres.clusters) || [];
+  const rcl = (rres && rres.clusters) || [];
+  if (!lcl.length && !rcl.length) return "";
+  const lmap = {};
+  const rmap = {};
+  lcl.forEach(function (c) { lmap[c.n] = c; });
+  rcl.forEach(function (c) { rmap[c.n] = c; });
+  const order = [];
+  const seen = {};
+  lcl.concat(rcl).forEach(function (c) {
+    if (!seen[c.n]) {
+      seen[c.n] = true;
+      order.push(c.n);
+    }
+  });
+  function headCell(c, n, resLabel) {
+    if (!c) {
+      return (
+        '<div class="acell ahead amissing"><span>Cluster ' +
+        n +
+        '</span><span class="trail">此 result 沒有 cluster ' +
+        n +
+        "</span></div>"
+      );
+    }
+    return (
+      '<div class="acell ahead"><span>Cluster ' +
+      c.n +
+      '</span><span class="trail">' +
+      esc(clusterLabel(c)) +
+      "</span></div>"
+    );
+  }
+  function bodyCell(c, html, key, last) {
+    if (!c) return '<div class="acell amissing' + (last ? " alast" : "") + '"></div>';
+    return (
+      '<div class="acell' +
+      (last ? " alast" : "") +
+      '">' +
+      (html ||
+        '<div class="aempty">此 result 沒有 ' + esc(SECTION_NAMES[key] || key) + "</div>") +
+      "</div>"
+    );
+  }
   return (
-    '<div class="card"><div class="card-h"><span>Cluster ' +
-    c.n +
-    '</span><span class="trail">' +
-    esc(yLabel) +
-    "</span></div><div class=\"card-b\">" +
-    body +
-    "</div></div>"
+    '<div class="stack" style="gap:16px">' +
+    order
+      .map(function (n) {
+        const L = lmap[n];
+        const R = rmap[n];
+        const ls = L ? clusterSections(L, false, lres && lres.fig_labels) : {};
+        const rs = R ? clusterSections(R, false, rres && rres.fig_labels) : {};
+        const keys = SECTION_ORDER.filter(function (k) {
+          return ls[k] || rs[k];
+        });
+        let html = '<div class="acluster">' + headCell(L, n) + headCell(R, n);
+        keys.forEach(function (k, i) {
+          const last = i === keys.length - 1;
+          html += bodyCell(L, ls[k], k, last) + bodyCell(R, rs[k], k, last);
+        });
+        if (!keys.length) {
+          html += bodyCell(L, "", "anat", true) + bodyCell(R, "", "anat", true);
+        }
+        return html + "</div>";
+      })
+      .join("") +
+    "</div>"
   );
 }
 function selectHtml(id, value, options, minWidth) {
@@ -374,7 +551,7 @@ function selectHtml(id, value, options, minWidth) {
     "</select>"
   );
 }
-function panelHtml(side, title, pipeId, resultId, wide) {
+function panelHtml(side, title, pipeId, resultId, wide, headerOnly) {
   const pipe = getPipe(pipeId);
   const rid = ensureResult(pipeId, resultId);
   const result = pipe && pipe.results[rid];
@@ -420,7 +597,7 @@ function panelHtml(side, title, pipeId, resultId, wide) {
   if (!result || !clusters.length) {
     html +=
       '<div class="callout warn">此流程目前沒有所選 result 的 unsigned LME 圖（之後跑完可重跑產生器補上）。</div>';
-  } else {
+  } else if (!headerOnly) {
     html +=
       '<div class="stack" style="gap:16px">' +
       clusters
@@ -483,9 +660,12 @@ function render() {
   let main = "";
   if (state.viewMode === "dual") {
     main =
+      '<div class="stack" style="gap:16px">' +
       '<div class="grid2">' +
-      panelHtml("left", "Left", lp, lr, false) +
-      panelHtml("right", "Right", rp, rr, false) +
+      panelHtml("left", "Left", lp, lr, false, true) +
+      panelHtml("right", "Right", rp, rr, false, true) +
+      "</div>" +
+      alignedDualHtml(lp, lr, rp, rr) +
       "</div>";
   } else {
     main =
@@ -523,7 +703,7 @@ function render() {
     "<div><h1>MOBI cluster · 處理流程比較</h1>" +
     '<div class="muted">雙欄並排（可切單欄）。流程：autoNum / N31 / N31_optk / N34 / OG。' +
     "OG 內再選 AbsError baseline 或 ppem。Cluster 排序：frontal → occipital（y 大→小），再左 → 右（x 小→大）。" +
-    "跨流程 cluster 編號不可同源對齊。本頁為完全離線單檔 HTML。</div></div>" +
+    "跨流程 cluster 編號不可同源對齊。雙欄依 cluster 編號逐列對齊、同類圖同一列（缺圖留空位）；同一 study 內（例如 OG 0–3000 FLsfR vs OG timewarp）才是同一個 cluster。本頁為完全離線單檔 HTML。</div></div>" +
     '<div class="callout">N31_optk（AbsError 與 ppem）皆使用 baseline_lim = [−Inf, −200]。' +
     "OG cluster 3/4/5/6/7/8/9/10/11/12 用指定腦區標註。其他流程的腦區是 MNI dipole 對 AAL 的標籤；括號內為最近區域的距離。" +
     "OG AbsError · baseline (−Inf, 0) = study 根目錄 legacy full-epoch。" +
